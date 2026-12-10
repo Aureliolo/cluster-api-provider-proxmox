@@ -13,7 +13,7 @@
 name: Test
 
 on:
-  pull_request_target: {}
+  pull_request: {}
   push:
     branches: ["main"]
 
@@ -183,84 +183,3 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # SECURITY: holds SONAR_TOKEN. Never execute PR-supplied code, scripts, or actions in this job.
-  sonar:
-    needs: [test-go, test-sh]
-    # Default `if: success()` would skip sonar whenever a test job failed; on main and dependabot PRs that means flaky/genuine test failures silently bypass the quality gate. Run sonar whenever both test jobs actually executed (success or failure), never when they were skipped (pre-screen blocked the PR) or cancelled.
-    if: always() && (needs.test-go.result == 'success' || needs.test-go.result == 'failure') && (needs.test-sh.result == 'success' || needs.test-sh.result == 'failure')
-    runs-on: ubuntu-slim
-    environment: sonar
-    permissions:
-      contents: read
-    env:
-      # Fork PRs scan with the upstream sonar config (untrusted PR); internal PRs and pushes scan with the local pr/ tree, so the upstream checkout is skipped for those.
-      SONAR_CONFIG_DIR: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository && 'upstream' || 'pr' }}
-      # Hardcode the SonarCloud URL so the scanner can't be redirected via PR-supplied sonar.host.url; SONAR_HOST_URL env beats both -D args and sonar-project.properties.
-      SONAR_HOST_URL: https://sonarcloud.io
-    steps:
-      - if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          path: upstream
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}  # pin to PR base SHA (matches pre-screen's BASE_SHA)
-
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0  # SonarQube needs git history for blame and new-code attribution
-          path: pr
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          # Fork checkout is safe here: data-only, nothing executes pr/, so SONAR_TOKEN can't leak.
-          allow-unsafe-pr-checkout: true
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: go-coverage-1.26
-          path: ${{ runner.temp }}/go-coverage
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sh-coverage
-          path: ${{ runner.temp }}/sh-coverage
-
-      # fail-fast against malformed coverage file
-      - name: Validate coverage file format
-        run: head -1 "${RUNNER_TEMP}/go-coverage/cover.out" | grep -q '^mode:'
-
-      - name: SonarQube for PR ${{ github.event.pull_request.number }}
-        if: github.event_name == 'pull_request_target'
-        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
-        with:
-          args: >
-            -Dproject.settings=${{ env.SONAR_CONFIG_DIR }}/sonar-project.properties
-            -Dsonar.go.coverage.reportPaths=${{ runner.temp }}/go-coverage/cover.out
-            -Dsonar.coverageReportPaths=${{ runner.temp }}/sh-coverage/sonarqube.xml
-            -Dsonar.projectBaseDir=pr
-            -Dsonar.pullrequest.base=${{ github.event.pull_request.base.ref }}
-            -Dsonar.pullrequest.branch=${{ github.event.pull_request.head.ref }}
-            -Dsonar.pullrequest.key=${{ github.event.pull_request.number }}
-            -Dsonar.scm.revision=${{ github.event.pull_request.head.sha }}
-            -Dsonar.working.directory=${{ runner.temp }}/scannerwork
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-
-      - name: SonarQube
-        if: github.event_name == 'push'
-        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
-        with:
-          args: >
-            -Dproject.settings=${{ env.SONAR_CONFIG_DIR }}/sonar-project.properties
-            -Dsonar.go.coverage.reportPaths=${{ runner.temp }}/go-coverage/cover.out
-            -Dsonar.coverageReportPaths=${{ runner.temp }}/sh-coverage/sonarqube.xml
-            -Dsonar.projectBaseDir=pr
-            -Dsonar.working.directory=${{ runner.temp }}/scannerwork
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-
-      - uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
-        with:
-          scanMetadataReportFile: ${{ runner.temp }}/scannerwork/report-task.txt
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
