@@ -52,6 +52,17 @@ type ISOInjector struct {
 	NetworkRenderer cloudinit.Renderer
 
 	IgnitionEnricher *ignition.Enricher
+
+	// Storage is the storage the ISO is uploaded to. When empty, go-proxmox picks one.
+	Storage string
+}
+
+func (i *ISOInjector) cloudInitOptions() []proxmox.CloudInitOption {
+	if i.Storage == "" {
+		return nil
+	}
+
+	return []proxmox.CloudInitOption{proxmox.WithCloudInitStorage(i.Storage)}
 }
 
 // Inject injects cloudinit userdata, metadata and network-config into a Proxmox VirtualMachine.
@@ -84,7 +95,7 @@ func (i *ISOInjector) injectCloudInit(ctx context.Context) error {
 	logger.V(4).Info("CloudInit:", "network-config", string(network))
 
 	// Inject an ISO with userdata, metadata and network-config into the VirtualMachine.
-	err = i.VirtualMachine.CloudInit(ctx, CloudInitISODevice, string(i.BootstrapData), string(metadata), "", string(network))
+	err = i.VirtualMachine.CloudInit(ctx, CloudInitISODevice, string(i.BootstrapData), string(metadata), "", string(network), i.cloudInitOptions()...)
 	if err != nil {
 		return ISOError{errors.Wrap(err, "unable to inject CloudInit ISO")}
 	}
@@ -121,7 +132,7 @@ func (i *ISOInjector) injectIgnition(ctx context.Context) error {
 	logger.V(4).Info("Ingnition", "bootstrapData", bootstrapData)
 
 	// Inject an ISO with ignition userdata, metadata and an empty network-config v1 into the VirtualMachine.
-	err = i.VirtualMachine.CloudInit(ctx, CloudInitISODevice, string(bootstrapData), string(metadata), "", string(cloudinit.EmptyNetworkV1))
+	err = i.VirtualMachine.CloudInit(ctx, CloudInitISODevice, string(bootstrapData), string(metadata), "", string(cloudinit.EmptyNetworkV1), i.cloudInitOptions()...)
 	if err != nil {
 		return ISOError{errors.Wrap(err, "unable to inject ignition userdata iso")}
 	}
